@@ -1,0 +1,14 @@
+{
+  "id": "pilot",
+  "goal": "Verify the installation and collect the onboarding brief for review.",
+  "jobs": [
+    {"id": "check", "kind": "check", "requires": ["PASS"]},
+    {"id": "brief", "kind": "context", "task": "onboarding", "requires": ["offline pilot"]},
+    {
+      "id": "report",
+      "kind": "report",
+      "deps": ["check", "brief"],
+      "requires": ["## check", "PASS", "## brief", "offline pilot"]
+    }
+  ]
+}

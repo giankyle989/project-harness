@@ -1,0 +1,4 @@
+interface:
+  display_name: "Set Up Project Harness"
+  short_description: "Install or upgrade a portable project workflow"
+  default_prompt: "Use $setup-project-harness to set up this project while preserving my existing work."

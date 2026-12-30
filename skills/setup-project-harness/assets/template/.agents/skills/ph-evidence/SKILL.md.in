@@ -1,0 +1,15 @@
+---
+name: ph-evidence
+description: Verify a Project Harness deliverable against a task, assess regression evidence or recheck a corrected result before handoff.
+---
+
+# Verify what the user will receive
+
+Read the request, acceptance criteria and current handoff. Identify the exact revision or output, including pending edits and new files. Check the integrated result against a case that would fail if the change were absent and a control that should still work.
+
+- For code, inspect the assertion and exercise a boundary. Confirm that the intended tests actually ran.
+- For tools, try valid and invalid inputs in disposable storage. Check exit status, diagnostics and any unexpected writes. Repeat when reuse matters.
+- For instructions, follow the changed path from a clean starting point. Verify links and safe commands. Describe any step that needs external access or approval.
+- For user-facing changes, inspect the delivered view or artifact. Identify what still needs a person or a live environment.
+
+For each criterion report the check, expected result, observation and evidence location. Distinguish passed, failed and unverified. Retain the original failure when recording a fix. Repeat affected checks and the unchanged control on the revised output. Give the lead the remaining risk and smallest next step for each gap.

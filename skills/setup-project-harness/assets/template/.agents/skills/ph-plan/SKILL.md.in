@@ -1,0 +1,11 @@
+---
+name: ph-plan
+description: Scope or resume a tracked Project Harness task, choose a risk level and prepare a bounded assignment before editing or delegating.
+---
+
+# Plan from the current checkout
+
+1. From the project root run `python .harness/harness.py status`. Read applicable instructions and check the actual inputs, owner and existing work. In Git, inspect `git status --short --branch` and `python .harness/harness.py worktree list`. Resolve conflicting ownership before writing.
+2. To resume, run `python .harness/harness.py context TASK --budget 400`. Confirm the handoff against the files. Open the relevant section of `.harness/tasks/TASK.md` if the summary omits a dependency or decision.
+3. For new work choose [scope and isolation](../../../.harness/workflow.md) first. Preview with `python .harness/harness.py plan TASK --brief "Describe the observable change" --risk isolated`. Substitute the task key, brief and risk. For read-only work share the plan in chat. For a tracked change add `--save` in the assigned checkout and refine the record in place.
+4. Define success, a failure case and a nearby behavior that must stay unchanged. Confirm real assignments, first checks and dependencies. Keep the plan proportional to the risk. Tell the user the scope, location and checks.
