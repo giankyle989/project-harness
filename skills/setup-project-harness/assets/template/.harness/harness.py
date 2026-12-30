@@ -74,13 +74,77 @@ def revision():
     return lines[0].removeprefix("# branch.oid ") + " on " + lines[1].removeprefix("# branch.head ")
 
 
+def profiles(manifest):
+    clients = manifest.get("clients", ["codex"])
+    require(isinstance(clients, list) and clients
+            and all(item in ("codex", "claude", "portable") for item in clients)
+            and len(set(clients)) == len(clients), "Invalid clients")
+    entries = manifest.get("specialists", [])
+    require(isinstance(entries, list) and len(entries) <= 6, "Invalid specialists")
+    roles = {}
+    for item in entries:
+        require(isinstance(item, dict), "Invalid specialist")
+        name = item.get("id")
+        require(isinstance(name, str) and re.fullmatch(r"ph_[a-z][a-z0-9_]{0,48}", name)
+                and name not in ROLES and name not in roles, "Invalid or duplicate specialist ID")
+        for field in ("title", "description", "keywords", "evidence"):
+            values = [item.get(field)] if field in ("title", "description") else item.get(field)
+            require(isinstance(values, list) and 1 <= len(values) <= 64
+                    and all(isinstance(v, str) and v.strip() and v.isprintable() and len(v) <= 512
+                            for v in values), f"Invalid {field} for {name}")
+        roles[name] = item
+    return clients, roles
+
+
+def role_name(role, clients):
+    return role.replace("_", "-") if clients == ["claude"] else role
+
+
+def recommend(roles, brief, focus):
+    """Choose at most one builder. Break keyword ties by stable role ID."""
+    if focus == "generic":
+        return None
+    if focus is not None:
+        name = focus.lower().replace("-", "_")
+        if not name.startswith("ph_"):
+            name = "ph_" + name
+        require(name in roles, "Unknown focus. See status for installed specialists or use generic.")
+        return roles[name]
+    best, score = None, 0
+    for name, role in sorted(roles.items()):
+        matches = 0
+        for word in set(role["keywords"]):
+            prefix = "" if word.startswith(".") else r"(?<![a-z0-9])"
+            if re.search(prefix + re.escape(word) + r"(?![a-z0-9])", brief, re.I):
+                matches += 1
+        if matches > score:
+            best, score = role, matches
+    return best
+
+
+def assignments(args, brief):
+    clients, roles = profiles(read_config("manifest"))
+    choice = recommend(roles, brief, args.focus)
+    if args.risk == "trivial":
+        return "- Lead self-review for trivial work."
+    lines = []
+    if "claude" in clients and len(clients) > 1:
+        lines.append("- Claude Code | Replace underscores with hyphens in role names.")
+    if choice:
+        skill = choice["id"].replace("_", "-")
+        if args.risk == "isolated":
+            lines.append(f"- Suggested lead skill | {skill}")
+    for role in STAFF[args.risk]:
+        if role == "ph_builder" and choice:
+            lines.append(f"- {role_name(choice['id'], clients)} | {skill} | {choice['description']}")
+        else:
+            lines.append(f"- {role_name(role, clients)} | {ROLES[role]}")
+    return "\n".join(lines)
+
+
 def plan(args):
     brief = " ".join(args.brief.split())
     require(brief, "Supply a nonempty brief.")
-    roles = STAFF[args.risk]
-    assignments = "\n".join(f"- {role} | {ROLES[role]}" for role in roles)
-    if not roles:
-        assignments = "- Lead self-review for trivial work."
     record = f"""# Task {args.task}
 
 ## Specification
@@ -98,7 +162,7 @@ def plan(args):
 - Dependencies | Resolve inputs and ownership before dispatch. Review after integration.
 - Expected result | Meet acceptance and preserve the control.
 - Stop | Pause on conflicts, missing inputs or unsafe side effects.
-{assignments}
+{assignments(args, brief)}
 
 ## Evidence
 Record checks, results, failures, review and unresolved risks here.
@@ -131,14 +195,27 @@ def task_record(task):
 def context(args):
     require(100 <= args.budget <= 1000, "Choose a budget of 100-1000 words.")
     lines = task_record(args.task).splitlines()
-    if "## Handoff" in lines:
-        start = lines.index("## Handoff")
-        lines = [lines[0], *lines[start:], *lines[1:start]]
-    if args.role:
-        assignments = [line for line in lines if line.startswith("- ph_")]
-        chosen = [line for line in assignments if line.split()[1] == args.role]
-        require(chosen, "Role has no assignment in this record.")
-        lines = [lines[0], *chosen, *(line for line in lines[1:] if line not in assignments)]
+    chosen = []
+    if args.role is not None:
+        role = args.role.replace("-", "_")
+        require(re.fullmatch(r"ph_[a-z][a-z0-9_]{0,48}", role), "Invalid role name.")
+        _, active = profiles(read_config("manifest"))
+        require(role in ROLES or role in active, "Unknown or retired role. Read the task without --role and replan.")
+        in_plan = False
+        filtered = []
+        for line in lines:
+            if line.startswith("## "):
+                in_plan = line == "## Plan"
+            row = re.match(r"^- (ph[_-][a-z][a-z0-9_-]*)\s*\|\s*\S", line)
+            if row:
+                if in_plan and row[1].replace("-", "_") == role:
+                    chosen.append(line)
+            else:
+                filtered.append(line)
+        require(len(chosen) == 1, "Expected exactly one assignment for this role in Plan.")
+        lines = filtered
+    start = lines.index("## Handoff")
+    lines = [lines[0], *chosen, *lines[start:], *lines[1:start]]
     text = "\n".join(lines)
     words = list(re.finditer(r"\S+", text))
     if len(words) > args.budget:
@@ -173,12 +250,20 @@ def check():
     for name, expected in files.items():
         path = inside(name)
         require(path.is_file() and digest(path.read_bytes()) == expected, f"Missing or changed file {name}")
-    data = inside("AGENTS.md").read_bytes()
+    clients, _ = profiles(manifest)
+    blocks = manifest.get("instructions", {"AGENTS.md": manifest.get("instructions_sha256")})
+    require(isinstance(blocks, dict)
+            and blocks.keys() <= {"AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"}
+            and ("AGENTS.md" in blocks) == (clients != ["claude"])
+            and len(blocks.keys() & {"CLAUDE.md", ".claude/CLAUDE.md"}) == int("claude" in clients),
+            "Invalid instruction paths for installed clients")
     begin, end = b"<!-- project-harness:begin -->", b"<!-- project-harness:end -->"
-    require(data.count(begin) == data.count(end) == 1 and data.index(begin) < data.index(end),
-            "Expected exactly one intact managed block in AGENTS.md")
-    block = data[data.index(begin):data.index(end) + len(end)]
-    require(digest(block) == manifest.get("instructions_sha256"), "Changed instructions in AGENTS.md")
+    for name, expected in blocks.items():
+        data = inside(name).read_bytes()
+        require(data.count(begin) == data.count(end) == 1 and data.index(begin) < data.index(end),
+                f"Expected exactly one intact managed block in {name}")
+        block = data[data.index(begin):data.index(end) + len(end)]
+        require(digest(block) == expected, f"Changed instructions in {name}")
     config = read_config("project")
     for field in ("stack", "checks"):
         require(isinstance(config.get(field), list) and all(isinstance(x, str) for x in config[field]),
@@ -253,11 +338,12 @@ def main():
     planner.add_argument("task", type=key)
     planner.add_argument("--brief", required=True)
     planner.add_argument("--risk", choices=STAFF, default="small")
+    planner.add_argument("--focus", help="Select an installed specialist (e.g. python) or generic")
     planner.add_argument("--save", action="store_true")
     brief = commands.add_parser("context", help="Read a bounded task brief.")
     brief.add_argument("task", type=key)
     brief.add_argument("--budget", type=int, default=400, help="100-1000 words")
-    brief.add_argument("--role", choices=ROLES)
+    brief.add_argument("--role", help="Assigned role, e.g. ph_builder or ph-builder")
     tree = commands.add_parser("worktree", help="Manage linked task checkouts.")
     tree.add_argument("operation", choices=("list", "prepare", "verify"))
     tree.add_argument("task", nargs="?", type=key)
@@ -286,7 +372,14 @@ def main():
     elif args.action == "status":
         print("Revision:", revision())
         print("Tasks:", ", ".join(tasks()) or "none")
-        print("Project hints (manual only):", json.dumps(read_config("project")))
+        clients, roles = profiles(read_config("manifest"))
+        print("Clients:", ", ".join(clients))
+        if "claude" in clients and len(clients) > 1:
+            print("Claude Code role names use hyphens in place of underscores.")
+        for name, role in roles.items():
+            print(f"{role_name(name, clients)} | skill {name.replace('_', '-')} | "
+                  f"{role['title']} | {', '.join(role['evidence'])}")
+        print("Root stack and check hints (manual only):", json.dumps(read_config("project")))
     elif args.action == "doctor":
         print("Python", sys.version.split()[0], "| Git", shutil.which("git") or "unavailable (optional)")
         require(sys.version_info >= (3, 11), "Use Python 3.11+")

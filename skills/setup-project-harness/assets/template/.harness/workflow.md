@@ -15,6 +15,12 @@ Use `ph-plan` for a new assignment or a handoff. Pick the least coordination tha
 
 These are suggested roles. Use existing maintainers and specialist skills where they fit. Only the lead delegates, within the user's authorization and available capacity. When working solo, run a separate verification pass and identify any missing independent review.
 
+## Pick a specialist
+
+Run `python .harness/harness.py status` to see the installed roles and their detection evidence. A matching specialist replaces the builder on small or broad tasks. The reviewer stays independent. For an isolated task the lead can use the matching skill. A trivial task stays with the lead.
+
+Preview a plan using a short concrete brief. The most distinct matching keywords win, with ties sorted by role ID. Use `--focus python` to choose an installed profile or `--focus generic` for the default builder. In Claude Code use hyphens where a shared plan prints underscores. Role briefs accept either spelling. Rerun setup after the project changes, then replan tasks whose specialist was retired.
+
 ## Choose a checkout
 
 Reuse the assigned checkout after checking its owner, branch, base and local changes. A plain folder or a new repository without a commit can use the project root. For Git isolation with a clean, committed primary checkout containing the harness, run `python .harness/harness.py worktree prepare TASK` once. In the returned directory run `python .harness/harness.py worktree verify TASK` before saving a plan. Replace TASK with a short unique key. Leave conflicting or unrelated work intact.

@@ -1,5 +1,5 @@
 ## Project Harness
 
-Keep existing project rules, ownership and approval boundaries. Use [ph-plan](.agents/skills/ph-plan/SKILL.md) to scope or resume tracked work. Start with `python .harness/harness.py status` and the relevant task in `.harness/tasks/`. Keep read-only plans in chat.
+Keep existing rules, approvals, owners and task records. Use [ph-plan](.agents/skills/ph-plan/SKILL.md) to plan or resume work. Run `python .harness/harness.py status` to see installed specialists. Use a short task brief and only the relevant skill. Keep read-only plans in chat.
 
-Follow the [workflow](.harness/workflow.md) when splitting work. Give each file one writer and delegate only when authorized. Use [ph-evidence](.agents/skills/ph-evidence/SKILL.md) to compare the integrated result with the request. Run the project's own checks alongside `python .harness/harness.py check`. Report what remains unverified.
+Follow the [workflow](.harness/workflow.md) when splitting work. Delegate only when authorized, with one writer per file. Use [ph-evidence](.agents/skills/ph-evidence/SKILL.md) for the integrated result. Check the harness with `python .harness/harness.py check`, run appropriate project tests separately and report gaps.

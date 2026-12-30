@@ -1,79 +1,84 @@
 # Project Harness
 
-Give a new folder or an existing repository a lightweight workflow for Codex. One setup skill installs project instructions, task records, four specialist roles and an offline worker. Each project keeps its own copy. Python 3.11+ is the only runtime dependency. Git is optional for plain folders.
+**Give your AI coding assistant a project-specific team and a way to check its work.**
 
-## Use it in Codex
+Project Harness looks at your project, creates specialist agents and skills, and gives you a short plan for each change. Use it to start a new project or improve an existing one without replacing your team’s instructions.
 
-Ask Codex once, on each machine, to install the skill.
+Works with **Codex** and **Claude Code**. Other assistants can use the same workflow as Markdown. Setup runs locally with Python 3.11+ and needs no API key.
 
-> Clone https://github.com/giankyle989/project-harness into a separate folder, review the installer, and run install.py with Python 3.11 or newer to install the setup-project-harness skill for my user.
+## What does that look like?
 
-Or run these commands yourself.
+Imagine your app has a React interface and a Python service. You ask to fix a dialog that loses keyboard focus.
+
+1. Setup finds both stacks and creates a React specialist and a Python specialist.
+2. The plan picks the React specialist and keeps a separate reviewer. The Python specialist stays out of this task.
+3. The React skill gives you a concrete test. Interrupt an update, check where focus lands, then repeat a successful interaction using only the keyboard.
+4. Record what passed and what still needs work. The next session can read that short handoff.
+
+**An agent describes who should handle a task. A skill describes how to do it and what to verify.** The plan recommends people and checks. You control execution and approval.
+
+## What you get
+
+| Feature | How it helps |
+| --- | --- |
+| Project instructions | Keep existing rules and add a short section that points to the right workflow. |
+| Four core roles and up to six specialists | Route work to a scout, builder, verifier or reviewer. Match the builder to the project without adding a team to every task. |
+| Short task briefs | Resume work from the current assignment, decisions and evidence instead of rereading a long chat. |
+| Local checks and review bundles | Catch edited setup files and stale results. Keep the evidence you need for review. |
+| Optional worktrees and automation | Isolate changes, cap parallel jobs and avoid repeating completed work. |
+
+## Get started
+
+### Ask your assistant
+
+Paste this once in Codex or Claude Code. Replace “both” with “Codex” or “Claude Code” if you only use one.
+
+> Clone https://github.com/giankyle989/project-harness into a separate folder. Review the installer, install the setup skill for both assistants, then preview setup for my project. Preserve local instructions and show me the proposed specialists before applying.
+
+In a new session inside your project, use one of these prompts.
+
+**Codex**
+
+```text
+$setup-project-harness Set up this project and run the offline pilot.
+```
+
+**Claude Code**
+
+```text
+/setup-project-harness Set up this project and run the offline pilot.
+```
+
+For a **new project**, tell the assistant your intended stack. For example, “Start a React app with a Python backend. Set up roles for both.” You can generate the workflow before the app exists.
+
+### Or use the terminal
 
 ```sh
 git clone https://github.com/giankyle989/project-harness.git
 cd project-harness
-python install.py
+python install.py --client both
 ```
 
-The installer copies [the skill](skills/setup-project-harness/SKILL.md) into `$CODEX_HOME/skills` or `~/.codex/skills`. Use `python install.py --preview` to inspect the destination first. Start a fresh Codex chat in your project. If needed, restart Codex to refresh skill discovery.
-
-| Goal | What to ask |
-| --- | --- |
-| Start a project | `$setup-project-harness Set up a new folder called garden-planner here. Preview a first task for importing a CSV.` |
-| Improve an existing project | `$setup-project-harness Set up this repo. Preserve existing instructions and local work. Check the installation and run the offline pilot.` |
-| Audit before adopting | `$setup-project-harness Preview the setup for this project without writing files.` |
-| Refresh an installation | `$setup-project-harness Upgrade this project from the installed skill. Preserve my custom settings.` |
-
-To refresh the skill itself, review the new version in this clone, update with `git pull --ff-only` and run `python install.py` again. Projects stay on their installed version until you choose to upgrade them.
-
-## Try it without a global install
-
-From this repository, preview and then apply to a separate folder. Substitute your Python 3.11+ command for `python` throughout.
+This installs the setup skill for your user. You can skip the global install and set up an individual project directly. Replace `../my-app` with your project folder.
 
 ```sh
-python skills/setup-project-harness/scripts/setup.py ../my-project
-python skills/setup-project-harness/scripts/setup.py ../my-project --apply
-cd ../my-project
+python skills/setup-project-harness/scripts/setup.py ../my-app --client both
+python skills/setup-project-harness/scripts/setup.py ../my-app --client both --apply
+cd ../my-app
 python .harness/harness.py check
-python .harness/harness.py plan csv-import --brief "Import rows and flag invalid dates" --risk isolated
+python .harness/harness.py status
+python .harness/harness.py plan focus-fix --brief "Keep keyboard focus in the React dialog"
 ```
 
-The plan prints to the terminal. Add `--save` to create a task record once. Fill in the success criteria, failure case and unchanged control. A targeted brief such as `python .harness/harness.py context csv-import --budget 200` helps the next session resume with less context.
+The first setup command previews the changes. The second applies them. The plan prints to the terminal. Add `--save` to create a task record. Use `python3` or `py -3` if needed.
 
-## What changes in a project
+## Make it yours
 
-| Location | Purpose |
-| --- | --- |
-| `AGENTS.md` | A short marked section. Existing instructions stay in place. |
-| `.agents/skills/` | Two local skills for planning and evidence review. |
-| `.codex/agents/ph_*.toml` | Scout, builder, verifier and reviewer roles. Use only the roles justified by the risk. |
-| `.harness/` | CLI, worker, task records, example, workflow guide and installation manifest. |
-| `.harness/project.json` | Editable stack hints and suggested check commands. The installer never runs them. |
-| `.harness/local/` | Ignored task timings, private worker state and review bundles. Keep these local. |
+- **Choose a client.** Use `--client codex`, `claude` or `both`. The project setup script also accepts `portable` for assistants that read Markdown.
+- **Choose a stack.** Setup detects [16 built-in profiles](docs/profiles.md). Use `--profiles react,python` for a new folder or `--profiles auto` to return to discovery.
+- **Teach it a business rule.** Supply a [short specialty definition](skills/setup-project-harness/references/specialties.md) to generate a project-specific agent and skill. For example, teach a booking reviewer how to check that the last seat cannot be sold twice.
+- **Keep control.** Setup preserves rules outside its marked section and stops on modified managed files. Review the preview, especially retired roles. Setup never runs your project scripts, changes permissions, or starts paid work.
 
-A second setup with unchanged inputs makes zero changes. Setup checks the destination before writing, preserves local settings and stops on conflicts. Keep personal rules outside the marked block. Put new tasks under `.harness/tasks/` and leave the onboarding example intact. On an interrupted installation inspect the preview and local diff before continuing. The installer never resets the project, changes Git history, installs hooks or starts a service.
+A harness check verifies the installation and task records. Your project’s tests and human review still decide whether a change is ready.
 
-The default profile works in a new folder. Re-run setup after adding a stack manifest. Detection uses root markers for common stacks including Python, Node.js, Rust, Go, .NET and Unity. Review the suggested commands against the actual project, especially in monorepos. A harness check validates the installation and task structure. Run native tests separately.
-
-## Run the offline pilot
-
-From your installed project, review `.harness/pilot.json` and run the following.
-
-```sh
-python .harness/harness.py autonomy start .harness/pilot.json
-python .harness/harness.py autonomy worker pilot --concurrency 2
-python .harness/harness.py autonomy analyze pilot
-```
-
-Expect three jobs, zero model calls and a local review bundle. Reusing the same ID and inputs preserves completed jobs. A revision or relevant input change invalidates receipts. Use a new ID in a copy of the objective after reviewing changes.
-
-See [the project workflow](skills/setup-project-harness/assets/template/.harness/workflow.md) and [worker controls](docs/automation.md) for task isolation, review, recovery and budgets.
-
-## Verify the distribution
-
-```sh
-python -B -m unittest discover -s tests
-```
-
-The suite uses disposable projects, Git worktrees and simulated API responses. It does not need API credentials. Test only in trusted environments where temporary file links and subprocesses are allowed.
+[Client setup, profiles and updates](docs/profiles.md) · [Planning and handoffs](skills/setup-project-harness/assets/template/.harness/workflow.md) · [Offline pilot and automation](docs/automation.md)

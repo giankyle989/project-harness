@@ -93,7 +93,8 @@ def _inputs(root, scopes):
         if scope.startswith("context/"):
             capture(".harness/tasks/" + scope.split("/")[1] + ".md", files)
     if "check" in scopes:
-        capture("AGENTS.md", files)
+        for name in ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"):
+            capture(name, files)
         capture(".harness/project.json", files)
         scan(".harness/tasks", ".md", files)
         manifest = capture(".harness/manifest.json", files)

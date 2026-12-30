@@ -165,6 +165,16 @@ class EvaluationTests(unittest.TestCase):
         managed.write_text("changed")
         self.replay("blocked", ["blocked"] * 3)
 
+    def test_claude_instruction_change_invalidates_check_and_report(self):
+        self.complete()
+        for name in ("CLAUDE.md", ".claude/CLAUDE.md"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("new instructions")
+            self.replay("blocked", ["blocked"] * 3)
+            path.unlink()
+            self.replay("succeeded", ["succeeded"] * 3)
+
     def test_context_reads_only_requested_task_and_code(self):
         task = self.root / ".harness/tasks/note.md"
         task.parent.mkdir(parents=True)

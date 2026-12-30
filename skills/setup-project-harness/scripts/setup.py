@@ -1,6 +1,7 @@
 """Offline installation and in-place upgrades for a single project."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -8,13 +9,24 @@ import stat
 import sys
 import tempfile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 START = b"<!-- project-harness:begin -->"
 END = b"<!-- project-harness:end -->"
 MANIFEST = ".harness/manifest.json"
 CONFIG = ".harness/project.json"
 LIMIT = 4 * 1024 * 1024
+
+
+def helper(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+adapters = helper("adapters")
+profiles = helper("profiles")
 
 
 def digest(data):
@@ -67,6 +79,17 @@ def files(base):
 
 
 def profile(root):
+    def marker(name, folder=False):
+        try:
+            path = root / name
+            if path.parent != root:
+                directory(path.parent)
+            st = info(path)
+            return st and (stat.S_ISDIR(st.st_mode) if folder else
+                           stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+        except (ValueError, OSError):
+            return False
+
     stack, checks = [], []
     for name, kind, command in [
         ("pyproject.toml", "Python", ""), ("requirements.txt", "Python", ""),
@@ -77,33 +100,33 @@ def profile(root):
         ("ProjectSettings/ProjectVersion.txt", "Unity", ""),
         ("composer.json", "PHP", ""), ("Package.swift", "Swift", ""),
     ]:
-        if (root / name).is_file():
+        if marker(name):
             if kind not in stack:
                 stack.append(kind)
             if command:
                 checks.append(command)
-    if "Python" in stack and (root / "tests").is_dir():
-        checks.append("python -m pytest" if (root / "pytest.ini").is_file()
+    if "Python" in stack and marker("tests", folder=True):
+        checks.append("python -m pytest" if marker("pytest.ini")
                       else "python -m unittest discover -s tests")
     if "Node.js" in stack:
         try:
             scripts = json.loads(read(root / "package.json")).get("scripts", {})
             runner = next((cmd for lock, cmd in (("pnpm-lock.yaml", "pnpm"), ("yarn.lock", "yarn"),
-                           ("bun.lock", "bun")) if (root / lock).is_file()), "npm")
+                           ("bun.lock", "bun")) if marker(lock)), "npm")
             if isinstance(scripts, dict):
                 checks.extend(f"{runner} run {name}" for name in ("test", "lint", "build") if name in scripts)
         except (AttributeError, OSError, ValueError, RecursionError):
             pass
     if root.is_dir():
         for p in root.iterdir():
-            if p.suffix.lower() in (".csproj", ".sln", ".slnx") and p.is_file():
+            if p.suffix.lower() in (".csproj", ".sln", ".slnx") and marker(p.name):
                 stack.append(".NET")
                 checks.append("dotnet test")
                 break
     return {"stack": stack or ["generic"], "checks": checks}
 
 
-def instructions(current, old, block):
+def instructions(current, old, block, name):
     data = current or b""
     data.decode("utf-8-sig")
     if b"\0" in data:
@@ -112,17 +135,17 @@ def instructions(current, old, block):
     addition = block.replace(b"\n", newline)
     if START not in data and END not in data:
         if old:
-            raise ValueError("managed section missing from AGENTS.md")
+            raise ValueError(f"managed section missing from {name}")
         gap = (newline if data.endswith(b"\n") else newline * 2) if data else b""
         return data + gap + addition + newline
     if data.count(START) != 1 or data.count(END) != 1 or data.index(START) >= data.index(END):
-        raise ValueError("ambiguous Project Harness markers in AGENTS.md")
+        raise ValueError(f"ambiguous Project Harness markers in {name}")
     a, b = data.index(START), data.index(END) + len(END)
     actual = digest(data[a:b])
     if actual == digest(block):
         return data
     if actual != old:
-        raise ValueError("local edits in managed AGENTS.md block")
+        raise ValueError(f"local edits in managed {name} block")
     return data[:a] + addition + data[b:]
 
 
@@ -137,7 +160,7 @@ def check_version(previous):
         raise ValueError("newer version installed, refresh the setup skill first")
 
 
-def plan(root):
+def plan(root, client="auto", selection=None, specialties=None):
     directory(root)
     if not root.name or root == Path.home() or ".git" in {x.lower() for x in root.parts}:
         raise ValueError("choose a project directory")
@@ -150,7 +173,7 @@ def plan(root):
         raise ValueError("existing .harness directory without a manifest, no files changed")
     old = json.loads(previous) if previous is not None else {}
     if not isinstance(old, dict) or (previous is not None and (
-            not isinstance(old.get("files"), dict) or not old.get("instructions_sha256"))):
+            not isinstance(old.get("files"), dict) or not (old.get("instructions_sha256") or old.get("instructions")))):
         raise ValueError("invalid installation manifest")
     if previous is not None:
         check_version(old.get("version"))
@@ -165,29 +188,7 @@ def plan(root):
         desired[name] = read(path)
     if ".harness/harness.py" not in desired or MANIFEST in desired or CONFIG in desired:
         raise ValueError("incomplete or invalid setup skill")
-    previous_files = old.get("files", {})
-    hashes = {name: digest(value) for name, value in desired.items()}
-    if previous_files.keys() - hashes.keys():
-        raise ValueError("installed files absent in this release, review migration before continuing")
     changes = {}
-    conflicts = []
-    for name, value in desired.items():
-        before = read(root / name)
-        if before is not None:
-            if digest(before) == hashes[name]:
-                continue
-            if previous_files.get(name) != digest(before):
-                conflicts.append(name)
-                continue
-        changes[name] = (before, value)
-    if conflicts:
-        raise ValueError("existing or modified files, no writes: " + ", ".join(conflicts))
-    body = read(ASSETS / "instructions.md").replace(b"\r\n", b"\n").strip()
-    block = b"\n".join((START, body, END))
-    current = read(root / "AGENTS.md")
-    updated = instructions(current, old.get("instructions_sha256"), block)
-    if updated != current:
-        changes["AGENTS.md"] = (current, updated)
     cfg = read(root / CONFIG)
     defaults = profile(root)
     generated = encode(defaults)
@@ -202,17 +203,87 @@ def plan(root):
                 or not all(isinstance(s, str) for s in custom[k]) for k in ("stack", "checks")):
             raise ValueError("invalid project.json, expected stack and checks string lists")
         defaults = custom
-    result = encode(dict(version=VERSION, files=hashes, instructions_sha256=digest(block),
-                         generated_config_sha256=cfg_hash))
+
+    # Old installations had one Codex block and no client list.
+    previous_blocks = old.get("instructions", {})
+    if old and "instructions" not in old:
+        previous_blocks = {"AGENTS.md": old["instructions_sha256"]}
+    if not isinstance(previous_blocks, dict):
+        raise ValueError("invalid instruction inventory")
+    receipt = read(ASSETS.parent / ".installation.json")
+    home = json.loads(receipt).get("client") if receipt else None
+    clients = adapters.choose(root, old, client, home)
+    selected = old.get("profile_override") if selection is None else selection
+    if selected == "auto":
+        selected = None
+    options = dict(defaults)
+    if selected is not None:
+        options["profiles"] = selected
+    definitions = old.get("specialties", [])
+    previous_roles = adapters.custom_roles(definitions)
+    if specialties is not None:
+        data = read(specialties.absolute())
+        if not data or len(data) > 32768:
+            raise ValueError("expected a specialties file of at most 32 KiB")
+        definitions = json.loads(data)
+    local = adapters.custom_roles(definitions)
+    discovered = profiles.discover(root, options)
+    if "profiles" in options and len(local) + len(discovered) > 6:
+        raise ValueError("select at most six specialties and built-in profiles combined")
+    specialists = (local + discovered)[:6]
+    summary = [{key: item[key] for key in ("id", "title", "description", "keywords", "evidence")}
+               for item in specialists]
+    desired = adapters.render(desired, clients, specialists)
+    previous_files = old.get("files", {})
+    hashes = {name: digest(value) for name, value in desired.items()}
+    retired = previous_files.keys() - hashes.keys()
+    generated_paths = {path for c in clients for key in profiles.AVAILABLE
+                       for path in adapters.paths(c, "ph_" + key)}
+    generated_paths.update(path for c in clients for item in previous_roles
+                           for path in adapters.paths(c, item["id"]))
+    if retired - generated_paths:
+        raise ValueError("installed files absent in this release, review migration before continuing")
+    conflicts = []
+    for name in sorted(desired.keys() | retired):
+        before = read(root / name)
+        value = desired.get(name)
+        if before is None and value is None:
+            continue
+        if before is not None:
+            if digest(before) == hashes.get(name):
+                continue
+            if previous_files.get(name) != digest(before):
+                conflicts.append(name)
+                continue
+        changes[name] = (before, value)
+    if conflicts:
+        raise ValueError("existing or modified files, no writes: " + ", ".join(conflicts))
+
+    body = read(ASSETS / "instructions.md").decode().replace("\r\n", "\n").strip()
+    blocks = {}
+    for name, content in adapters.blocks(root, previous_blocks, clients, body).items():
+        block = b"\n".join((START, content.encode(), END))
+        blocks[name] = digest(block)
+        current = read(root / name)
+        updated = instructions(current, previous_blocks.get(name), block, name)
+        if updated != current:
+            changes[name] = (current, updated)
+    if previous_blocks.keys() - blocks.keys():
+        raise ValueError("instruction location changed, review existing files")
+    result = encode(dict(version=VERSION, files=hashes, instructions=blocks, clients=clients,
+                         profile_override=selected, specialties=definitions, specialists=summary, generated_config_sha256=cfg_hash))
     if previous is None or digest(previous) != digest(result):
         changes[MANIFEST] = (previous, result)
-    return changes, defaults
+    return changes, dict(defaults, clients=clients, specialists=summary)
 
 
 def replace(path, data, expected):
     """Prepare a complete file next to its destination and recheck before replacing."""
     if read(path) != expected:
         raise ValueError(f"file changed during setup: {path}")
+    if data is None:
+        path.unlink()  # Only a verified retired specialist file can reach this branch.
+        return
     mode = path.stat().st_mode if expected is not None else None
     with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".ph-", delete=False) as stream:
         temp = Path(stream.name)
@@ -274,17 +345,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("target", type=Path)
     parser.add_argument("--apply", action="store_true", help="Apply the previewed installation or update")
+    parser.add_argument("--client", choices=("auto", "both", *adapters.CLIENTS), default="auto",
+                        help="Add client support. Existing installations keep their current clients.")
+    parser.add_argument("--profiles", help="Comma-separated focus areas, none or auto. Available: "
+                        + ", ".join(profiles.AVAILABLE))
+    parser.add_argument("--specialties", type=Path, help="Replace custom roles with reviewed JSON definitions")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.exit(1, "Use Python 3.11 or newer.\n")
     root = Path(os.path.abspath(args.target.expanduser()))
     try:
-        changes, settings = plan(root)
+        selection = args.profiles
+        if selection is not None:
+            if selection not in ("auto", "none"):
+                selection = [p.strip() for p in selection.split(",")]
+            elif selection == "none":
+                selection = []
+        changes, settings = plan(root, args.client, selection, args.specialties)
         if args.apply and changes:
             apply(root, changes)
         print(json.dumps({"target": str(root), "version": VERSION,
                           "action": "unchanged" if not changes else "applied" if args.apply else "preview",
-                          "changes": list(changes), "project": settings}, indent=2))
+                          "changes": list(changes), "project": settings,
+                          "retired": [k for k, (_, new) in changes.items() if new is None]}, indent=2))
     except (OSError, ValueError, RecursionError) as exc:
         parser.exit(1, f"Setup stopped: {exc}\n")
 

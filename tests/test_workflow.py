@@ -61,6 +61,90 @@ class Workflow(unittest.TestCase):
         record.write_text("# Task Add-1\n## Specification\n", encoding="utf-8")
         self.assertIn("Specification", self.cli("check", ok=False))
 
+    def profiles(self, clients=("codex",), claude_file="CLAUDE.md"):
+        path = self.root / ".harness/manifest.json"
+        manifest = json.loads(path.read_text())
+        block = manifest.pop("instructions_sha256")
+        instructions = {}
+        if "codex" in clients or "portable" in clients:
+            instructions["AGENTS.md"] = block
+        if "claude" in clients:
+            target = self.root / claude_file
+            target.parent.mkdir(exist_ok=True)
+            target.write_bytes((self.root / "AGENTS.md").read_bytes())
+            instructions[claude_file] = block
+        manifest.update(clients=clients, instructions=instructions, specialists=[
+            dict(id="ph_react", title="React", description="Exercise components.", keywords=["react", "tsx"],
+                 evidence=["package.json"]),
+            dict(id="ph_python", title="Python", description="Check parser behavior.", keywords=["python", "py"],
+                 evidence=["pyproject.toml"]),
+        ])
+        path.write_text(json.dumps(manifest))
+        return path, manifest
+
+    def test_plan_routes_one_builder_without_increasing_staff(self):
+        self.profiles(("codex", "claude"))
+        self.assertIn("ph_python", self.cli("status"))
+        self.assertIn("pyproject.toml", self.cli("status"))
+        plan = ("plan", "feature", "--brief", "Fix React and Python parser.py")
+        preview = self.cli(*plan)
+        self.assertIn("- ph_python | ph-python", preview)
+        self.assertIn("- ph_reviewer", preview)
+        self.assertNotIn("- ph_builder", preview)
+        self.assertNotIn("- ph_react", preview)
+        tied = self.cli("plan", "both", "--brief", "React React Python", "--risk", "broad")
+        self.assertIn("- ph_python | ph-python", tied)
+        self.assertEqual(4, tied.count("- ph_"))
+        self.assertIn("- ph_builder", self.cli(*plan, "--focus", "generic"))
+        self.assertIn("- ph_builder", self.cli("plan", "other", "--brief", "reactivate copies"))
+        self.assertNotIn("ph_", self.cli(*plan, "--risk", "trivial"))
+        isolated = self.cli(*plan, "--risk", "isolated")
+        self.assertIn("ph-python", isolated)
+        self.assertNotIn("- ph_python", isolated)
+        self.assertIn("- ph_reviewer", isolated)
+        self.cli(*plan, "--focus", "missing", "--save", ok=False)
+        for focus in ("ph_react", "ph-react", "react"):
+            self.assertIn("- ph_react | ph-react", self.cli(*plan, "--focus", focus))
+        self.cli(*plan, "--save")
+        text = self.cli("context", "feature", "--role", "ph-python", "--budget", "100")
+        self.assertIn("Check parser behavior.", text)
+        self.assertNotIn("ph_reviewer", text)
+        self.assertLessEqual(len(text.split()), 100)
+        self.cli("context", "feature", "--role", "ph_react", ok=False)
+
+    def test_claude_uses_hyphens_and_existing_instruction_path(self):
+        self.profiles(("claude",), ".claude/CLAUDE.md")
+        (self.root / "AGENTS.md").unlink()
+        self.cli("plan", "fix", "--brief", "Python", "--save")
+        for role in ("ph_python", "ph-python"):
+            text = self.cli("context", "fix", "--role", role)
+            self.assertIn("- ph-python | ph-python", text)
+            self.assertNotIn("ph-reviewer", text)
+        self.assertIn("ph-reviewer", self.cli("context", "fix", "--role", "ph_reviewer"))
+        self.assertIn("PASS", self.cli("check"))
+        (self.root / ".claude/CLAUDE.md").write_text("changed")
+        self.assertIn("CLAUDE.md", self.cli("check", ok=False))
+
+    def test_corrupt_profile_or_instruction_map_fails_closed(self):
+        path, manifest = self.profiles(("portable", "claude"))
+        self.assertIn("PASS", self.cli("check"))
+        for change in (dict(instructions={}), dict(clients=["other"]),
+                       dict(instructions={"../outside": "value"}),
+                       dict(specialists=[manifest["specialists"][0]] * 2),
+                       dict(specialists=[dict(manifest["specialists"][0], description="one\ntwo")])):
+            path.write_text(json.dumps(dict(manifest, **change)))
+            self.cli("check", ok=False)
+
+    def test_context_only_uses_one_current_plan_row(self):
+        self.cli("plan", "change", "--brief", "Test", "--save")
+        path = self.root / ".harness/tasks/change.md"
+        path.write_text(path.read_text() + "- ph-builder | old assignment\n- ph_scout | old role\n")
+        self.assertNotIn("old assignment", self.cli("context", "change", "--role", "ph_builder"))
+        self.cli("context", "change", "--role", "ph_scout", ok=False)
+        self.cli("context", "change", "--role", "", ok=False)
+        path.write_text(path.read_text().replace("## Plan", "## Plan\n- ph-builder | duplicate"))
+        self.cli("context", "change", "--role", "ph_builder", ok=False)
+
     def test_reject_invalid_input_and_measure_time(self):
         for bad in ("../escape", "CON", "task.name", "bad key"):
             self.cli("plan", bad, "--brief", "Test", "--save", ok=False)
