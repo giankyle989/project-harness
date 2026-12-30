@@ -90,12 +90,17 @@ def _inputs(root, scopes):
     scan(".harness", ".py", tools)
     scan(".harness/autonomy", ".py", tools)
     for scope in scopes:
-        if scope.startswith("context/"):
-            capture(".harness/tasks/" + scope.split("/")[1] + ".md", files)
+        if scope.startswith("context/") and "check" not in scopes:
+            path = ".harness/tasks/" + scope.split("/")[1] + ".md"
+            if path not in files:
+                capture(path, files)
+            if scope.endswith("/role") and ".harness/manifest.json" not in files:
+                capture(".harness/manifest.json", files)
     if "check" in scopes:
         for name in ("AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md"):
             capture(name, files)
         capture(".harness/project.json", files)
+        capture(".harness/gates.json", files)
         scan(".harness/tasks", ".md", files)
         manifest = capture(".harness/manifest.json", files)
         if manifest is not None:
@@ -112,21 +117,38 @@ def _inputs(root, scopes):
 
 
 def _scope(job):
-    return job["kind"] if job["kind"] != "context" else "context/" + job["task"]
+    kind = job["kind"]
+    if kind in ("context", "gate"):
+        return kind + "/" + job["task"] + ("/role" if "role" in job else "")
+    return kind
 
 
-def approval(root, objective):
+def approval(root, objective, *, replay=False):
     revision = _revision(root)
     scopes = {_scope(job) for job in objective["jobs"]}
     tools, files = _inputs(root, scopes)
     sources = {}
-    for scope in scopes:
+    replay_inputs = None
+    for scope in sorted(scopes):
         extra = None
         if scope == "check":
             extra = files
         elif scope.startswith("context/"):
             path = ".harness/tasks/" + scope.split("/")[1] + ".md"
             extra = files.get(path)
+            if scope.endswith("/role"):
+                extra = [extra, files.get(".harness/manifest.json")]
+        elif scope.startswith("gate/"):
+            import gates
+
+            try:
+                replay_inputs = replay_inputs or gates.Replay()
+                extra = gates.verify(scope.split("/")[1], root=root, replay=replay_inputs)
+            except (ValueError, OSError, KeyError, TypeError, RecursionError):
+                if not replay:
+                    raise
+                # An invalidated gate must remain inspectable and block dependent work.
+                extra = None
         sources[scope] = {"revision": revision, "inputs": digest([tools, extra])}
     return {"objective": digest(objective), "sources": sources}
 
@@ -151,7 +173,7 @@ def evaluate(approved, job, token, attempt, deps, text):
 
 def verify(root, record):
     """Derive the trusted view in dependency order without rewriting historical rows."""
-    current = approval(root, record["objective"])
+    current = approval(root, record["objective"], replay=True)
     receipts = record["receipts"]
     saved = receipts.get(None)
     if not isinstance(saved, dict) or not isinstance(saved.get("sources"), dict):

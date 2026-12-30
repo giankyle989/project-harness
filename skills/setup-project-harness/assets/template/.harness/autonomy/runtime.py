@@ -9,13 +9,23 @@ import sys
 from threading import Thread
 from time import monotonic
 
+from . import draft
 from .state import _name
 
 
 MAX_BYTES = 64 * 1024
 MAX_PROMPT = 8192
 _FIELDS = {"id", "kind", "deps", "resources", "requires", "forbids"}
-_EXTRA = {"context": {"task"}, "draft": {"model", "prompt"}, "check": set(), "report": set()}
+_EXTRA = {
+    "context": {"task", "role", "budget"}, "gate": {"task"}, "check": set(), "report": set(),
+    "draft": {"model", "prompt", "provider", "max_output_tokens", "max_context_bytes"},
+}
+
+
+def _limit(job, name, low, high):
+    value = job.get(name, high)
+    if type(value) is not int or not low <= value <= high:
+        raise ValueError(f"{name} must be an integer from {low} to {high}")
 
 
 def _text(value, limit=MAX_BYTES):
@@ -32,11 +42,21 @@ def validate_job(job):
         raise ValueError("unknown job kind")
     if job.keys() - _FIELDS - _EXTRA[kind]:
         raise ValueError(f"unexpected {kind} job field")
-    if kind == "context":
+    if kind in ("context", "gate"):
         key = _name(job.get("task"))
         if re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[0-9]", key, re.I):
             raise ValueError("reserved task name")
+        if kind == "context":
+            _limit(job, "budget", 100, 1000)
+            if "role" in job and (not isinstance(job["role"], str)
+                                  or not re.fullmatch(r"ph[_-][a-z][a-z0-9_-]{0,48}", job["role"])):
+                raise ValueError("invalid context role")
     elif kind == "draft":
+        provider = job.get("provider", "openai")
+        if not isinstance(provider, str) or provider not in draft.KEYS:
+            raise ValueError("invalid draft provider")
+        _limit(job, "max_output_tokens", 1, draft.MAX_OUTPUT_TOKENS)
+        _limit(job, "max_context_bytes", 1, MAX_BYTES)
         model = _text(job.get("model"), 128)
         if not re.fullmatch(r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*", model):
             raise ValueError("invalid draft model")
@@ -60,14 +80,21 @@ def _exchange(results, stream, data=None):
         results.put((stream, exc))
 
 
-def _run(root, args, timeout, prompt=None):
+def _run(root, args, timeout, control=None):
     deadline = monotonic() + timeout
     env = os.environ.copy()
-    key = env.pop("PROJECT_HARNESS_API_KEY", "")
-    if prompt:
+    keys = {name: env.pop(name, "") for name in draft.KEYS.values()}
+    prompt = None
+    if control:
+        name = draft.KEYS[control.get("provider", "openai")]
+        key = keys[name]
         if not key or not key.isascii() or not key.isprintable() or " " in key:
-            raise ValueError("draft requires PROJECT_HARNESS_API_KEY")
-        env = {"PROJECT_HARNESS_API_KEY": key}
+            raise ValueError(f"draft requires {name}")
+        if any(secret and (secret in control["input"] or secret in control["model"])
+               for secret in keys.values()):
+            raise ValueError("draft input contains a credential")
+        prompt = json.dumps(control).encode("utf-8")
+        env = {name: key}
         if os.name == "nt":
             env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     try:
@@ -116,8 +143,17 @@ def _run(root, args, timeout, prompt=None):
         if prompt:
             raise TimeoutError("invalid draft response, reconcile before retry") from None
         raise RuntimeError("invalid or empty adapter output") from exc
-    if prompt and key in text:
-        raise TimeoutError("invalid draft response, reconcile before retry")
+    if control:
+        if any(secret and secret in text for secret in keys.values()):
+            raise TimeoutError("invalid draft response, reconcile before retry")
+        metadata = captured[child.stderr]
+        counts = {}
+        if metadata.startswith(b"usage "):
+            try:
+                counts = json.loads(metadata[6:])
+            except (ValueError, RecursionError):
+                pass
+        return draft.DraftText(text, control, counts if isinstance(counts, dict) else {})
     return text
 
 
@@ -131,10 +167,15 @@ def execute(root, job, inputs, *, timeout, allow_agent=False):
         raise ValueError("dependency inputs do not match job")
     kind = job["kind"]
     root = Path(root).resolve(strict=True)
-    if kind in ("check", "context"):
+    if kind in ("check", "context", "gate"):
         args = [sys.executable, "-B", "-X", "utf8", str(root / ".harness/harness.py"), kind]
         if kind == "context":
-            args.extend(["--budget", "400", job["task"]])
+            args.extend(["--budget", str(job.get("budget", 400))])
+            if "role" in job:
+                args.extend(["--role", job["role"]])
+            args.append(job["task"])
+        elif kind == "gate":
+            args.extend(["verify", job["task"]])
         return _run(root, args, timeout)
 
     sections = []
@@ -150,5 +191,6 @@ def execute(root, job, inputs, *, timeout, allow_agent=False):
         raise ValueError("draft requires explicit agent authorization")
     args = [sys.executable, "-I", "-B", str(Path(__file__).with_name("draft.py"))]
     prompt = job["prompt"] + "\n\nDependency text\n" + "".join(sections)
-    control = json.dumps({"model": job["model"], "input": _text(prompt), "timeout": timeout})
-    return _run(root, args, timeout, control.encode("utf-8"))
+    control = {name: job[name] for name in ("model", "provider", "max_output_tokens") if name in job}
+    control.update(input=_text(prompt, job.get("max_context_bytes", MAX_BYTES)), timeout=timeout)
+    return _run(root, args, timeout, control)

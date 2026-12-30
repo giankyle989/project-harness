@@ -51,6 +51,18 @@ class BudgetTests(unittest.TestCase):
                     self.state.get("run")
         self.execute.assert_not_called()
 
+    def test_draft_ceilings_reserved_before_parallel_launch_and_replay(self):
+        for field, amount in (("context_bytes", 400), ("output_tokens", 128)):
+            name = "max_" + field
+            jobs = [dict(j, **{name: amount}) for j in self.agents]
+            self.submit(jobs, field, max_agent_calls=2, **{name: amount * 2 - 1})
+            self.assertEqual(1, scheduler.step(self.state, field, allow_agent=True, concurrency=2))
+            self.assertEqual(0, scheduler.step(State(self.root), field, allow_agent=True))
+            result = scheduler.summary(self.state, field, allow_agent=True)
+            self.assertEqual("blocked", result["status"])
+            self.assertIn(name, result["reason"])
+            self.assertEqual(amount, result["budget"]["reserved_" + field])
+
     def test_flag_alone_never_authorizes_unbounded_calls(self):
         self.submit(self.agents)
         with self.assertRaisesRegex(StateError, "budget|agent"):

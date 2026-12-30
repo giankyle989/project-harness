@@ -27,6 +27,7 @@ class BuildTests(unittest.TestCase):
         entry = self.root / ".harness/harness.py"
         entry.parent.mkdir()
         shutil.copyfile(HARNESS / "harness.py", entry)
+        shutil.copyfile(HARNESS / "gates.py", entry.parent / "gates.py")
         shutil.copytree(HARNESS / "autonomy", entry.parent / "autonomy")
 
         def invoke(operation, *flags):

@@ -9,7 +9,7 @@ import stat
 import sys
 import tempfile
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 START = b"<!-- project-harness:begin -->"
 END = b"<!-- project-harness:end -->"
@@ -27,6 +27,7 @@ def helper(name):
 
 adapters = helper("adapters")
 profiles = helper("profiles")
+discovery = helper("discovery")
 
 
 def digest(data):
@@ -160,7 +161,7 @@ def check_version(previous):
         raise ValueError("newer version installed, refresh the setup skill first")
 
 
-def plan(root, client="auto", selection=None, specialties=None):
+def plan(root, client="auto", selection=None, specialties=None, adopt=()):
     directory(root)
     if not root.name or root == Path.home() or ".git" in {x.lower() for x in root.parts}:
         raise ValueError("choose a project directory")
@@ -226,8 +227,12 @@ def plan(root, client="auto", selection=None, specialties=None):
         if not data or len(data) > 32768:
             raise ValueError("expected a specialties file of at most 32 KiB")
         definitions = json.loads(data)
+        adapters.custom_roles(definitions)
+    entries = list(profiles.markers(root))
+    proposals = discovery.propose(root, entries, read)
+    definitions = discovery.adopt(definitions, proposals, adopt)
     local = adapters.custom_roles(definitions)
-    discovered = profiles.discover(root, options)
+    discovered = profiles.discover(root, options, entries)
     if "profiles" in options and len(local) + len(discovered) > 6:
         raise ValueError("select at most six specialties and built-in profiles combined")
     specialists = (local + discovered)[:6]
@@ -274,7 +279,7 @@ def plan(root, client="auto", selection=None, specialties=None):
                          profile_override=selected, specialties=definitions, specialists=summary, generated_config_sha256=cfg_hash))
     if previous is None or digest(previous) != digest(result):
         changes[MANIFEST] = (previous, result)
-    return changes, dict(defaults, clients=clients, specialists=summary)
+    return changes, dict(defaults, clients=clients, specialists=summary, proposals=proposals)
 
 
 def replace(path, data, expected):
@@ -350,6 +355,8 @@ def main():
     parser.add_argument("--profiles", help="Comma-separated focus areas, none or auto. Available: "
                         + ", ".join(profiles.AVAILABLE))
     parser.add_argument("--specialties", type=Path, help="Replace custom roles with reviewed JSON definitions")
+    parser.add_argument("--adopt", metavar="NAME", action="append", default=[],
+                        help="Add a reviewed proposal by name. Repeat to select more than one.")
     args = parser.parse_args()
     if sys.version_info < (3, 11):
         parser.exit(1, "Use Python 3.11 or newer.\n")
@@ -361,7 +368,7 @@ def main():
                 selection = [p.strip() for p in selection.split(",")]
             elif selection == "none":
                 selection = []
-        changes, settings = plan(root, args.client, selection, args.specialties)
+        changes, settings = plan(root, args.client, selection, args.specialties, args.adopt)
         if args.apply and changes:
             apply(root, changes)
         print(json.dumps({"target": str(root), "version": VERSION,

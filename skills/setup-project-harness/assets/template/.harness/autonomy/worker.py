@@ -48,6 +48,11 @@ def _retry(state, run, result):
 def _drive(state, run, options):
     waits = 0
     while True:
+        # On a progressing batch avoid a second full source scan and hardware
+        # probe just to render a status that would be immediately discarded.
+        if scheduler._step(state, run, guard=nullcontext(True), require_idle=True, **options):
+            waits = 0
+            continue
         result = scheduler.summary(state, run, **options)
         status = result["status"]
         if status == "succeeded":
@@ -61,9 +66,6 @@ def _drive(state, run, options):
             if any(j["status"] == "claimed" for j in result["jobs"]):
                 result["reason"] = "outstanding claim, await completion or lease expiry"
                 return result
-            if scheduler._step(state, run, guard=nullcontext(True), **options):
-                waits = 0
-                continue
         elif status != "throttled" and result.get("reason") != "named resource held":
             return result
         if waits == 3:

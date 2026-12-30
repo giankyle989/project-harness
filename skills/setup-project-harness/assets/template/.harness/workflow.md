@@ -37,6 +37,14 @@ Use `python .harness/harness.py context TASK --role ph_verifier --budget 400` fo
 
 Use `ph-evidence` on the integrated change. Update Evidence with commands, outcomes and gaps. In Handoff, leave the current state, owner and next action. Record elapsed time when useful with `python .harness/harness.py usage TASK --seconds 90` using the measured duration. Inspect trends with `python .harness/harness.py dashboard`.
 
+## Review and measure
+
+For an approved project policy, preview `python .harness/harness.py gate init --owner dev --reviewer peer --source src/app.py` using the actual owner, independent reviewer and source paths. Repeat `--source` as needed. Add `--apply` to create the file once. Adapt `.harness/gates.json` to the project's checks. The starter expects real test evidence with separate lines `FAILURE CASE PASS` and `CONTROL PASS`, then an independent review with an `APPROVED` line. Run `gate status TASK` for file paths.
+
+Finish the task record first. Only the assigned reviewer should use `gate pass TASK STAGE --reviewer ID` after inspecting actual evidence. Verify with `check --task TASK`. Changes to the task, sources, policy or proof require fresh review. These local attestations depend on honest reviewers. Keep existing protected checks.
+
+Add measured `--tokens`, `--context-bytes`, `--usd` or `--rework` to a usage entry when known. Compare trusted projects with `dashboard --project ../other --json`. Avoid double counting task and worker measurements. A truncated context needs a targeted follow-up before acting on an omitted detail.
+
 ## Try an offline run
 
 ```sh

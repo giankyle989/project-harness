@@ -3,7 +3,7 @@ from collections import Counter, defaultdict
 import json
 import math
 
-from . import budget, evaluation, scheduler
+from . import budget, evaluation, meter, scheduler
 from .state import StateError
 
 _ACTIONS = {
@@ -29,7 +29,7 @@ def _read(state, run):
                 for j in db.execute("SELECT * FROM jobs WHERE run=? ORDER BY rowid", (run,))]
         events = [dict(e, data=json.loads(e["data"])) for e in db.execute(
             """SELECT * FROM events WHERE run=? AND kind IN
-               ('created','claimed','succeeded','failed','blocked','uncertain','cancelled') ORDER BY seq""", (run,))]
+               ('created','claimed','succeeded','failed','blocked','uncertain','cancelled','measurement') ORDER BY seq""", (run,))]
         first = events[0]["seq"] if events else 0
         earlier = db.execute("""SELECT run,kind,data FROM events WHERE seq>=? AND seq<? AND run<>?
                              AND kind IN ('failed','blocked','uncertain','cancelled') ORDER BY seq DESC LIMIT 256""",
@@ -67,7 +67,7 @@ def _measure(jobs, events, earlier, ledger):
     valid = True
     for event in events:
         kind, job, at, data = (event[k] for k in ("kind", "job", "at", "data"))
-        if kind == "created":
+        if kind in ("created", "measurement"):
             continue
         if job not in durations or not isinstance(data, dict) or not data.get("token"):
             raise StateError("invalid attempt event")
@@ -101,8 +101,9 @@ def _measure(jobs, events, earlier, ledger):
                     failed=totals["failed"], blocked=totals["blocked"], uncertain=totals["uncertain"],
                     cancelled=totals["cancelled"],
                     reserved_agent_calls=ledger["agent_calls"],
-                    agent_calls=None if ledger["agent_calls"] else 0, reserved_seconds=ledger["reserved_seconds"],
-                    tokens=None, usd=None)
+                    reserved_seconds=ledger["reserved_seconds"],
+                    **meter.summarize(ledger["agent_calls"], (e["data"] for e in events
+                                                            if e["kind"] == "measurement")))
     ranked = sorted(counts.keys() | prior.keys(), key=lambda k: (-counts[k], -prior[k], -seconds[k], k))
     suggestions = [dict(category=k, count=counts[k], retries=retries[k], prior_count=prior[k],
                         prior_runs=len(runs[k]), incident_seconds=round(seconds[k], 6) if valid else None,
@@ -158,7 +159,9 @@ def analyze(state, run):
     elif measured["elapsed_seconds"] is None or measured["uncertain"] or not all(durations.values()):
         result["reason"] = "missing or uncertain attempt timing"
     elif (ledger["attempts"] > caps["max_attempts"] or ledger["agent_calls"] > caps["max_agent_calls"]
-          or ledger["reserved_seconds"] > caps["max_seconds"]):
+          or ledger["reserved_seconds"] > caps["max_seconds"]
+          or ledger["reserved_context_bytes"] > caps["max_context_bytes"]
+          or ledger["reserved_output_tokens"] > caps["max_output_tokens"]):
         result["reason"] = "attempts exceed approved limits"
     else:
         result["assumptions"] = ("Simulation uses observed claim durations, retries and named locks. "

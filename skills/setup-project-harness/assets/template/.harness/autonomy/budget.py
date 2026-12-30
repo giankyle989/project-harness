@@ -5,8 +5,11 @@ from . import resources
 from .state import StateError, _event
 
 MAX_CONCURRENCY = 8
+# Reserve the full requested ceiling for every attempt, including uncertain ones.
+_DRAFT = {"context_bytes": 65536, "output_tokens": 1024}
 _DEFAULTS = {"concurrency": MAX_CONCURRENCY, "timeout": 60, "max_attempts": 128,
-             "max_agent_calls": 0, "max_seconds": 307200}
+             "max_agent_calls": 0, "max_seconds": 307200,
+             **{"max_" + field: 128 * size for field, size in _DRAFT.items()}}
 _CAPS = dict(_DEFAULTS, timeout=300, max_attempts=1024, max_agent_calls=128)
 
 
@@ -29,8 +32,12 @@ def limits(objective):
 
 def usage(caps, jobs):
     attempts = sum(j["attempts"] for j in jobs)
-    calls = sum(j["attempts"] for j in jobs if j["spec"]["kind"] == "draft")
-    return dict(caps, attempts=attempts, agent_calls=calls, reserved_seconds=attempts * caps["timeout"])
+    drafts = [j for j in jobs if j["spec"]["kind"] == "draft"]
+    calls = sum(j["attempts"] for j in drafts)
+    reserved = {"reserved_" + field: sum(j["attempts"] * j["spec"].get("max_" + field, size)
+                                         for j in drafts) for field, size in _DRAFT.items()}
+    return dict(caps, attempts=attempts, agent_calls=calls, reserved_seconds=attempts * caps["timeout"],
+                **reserved)
 
 
 def denied(ledger, spec, allow_agent):
@@ -41,6 +48,10 @@ def denied(ledger, spec, allow_agent):
     if spec["kind"] == "draft":
         if ledger["agent_calls"] >= ledger["max_agent_calls"]:
             return "max_agent_calls exhausted or disabled"
+        for field, size in _DRAFT.items():
+            limit = "max_" + field
+            if ledger["reserved_" + field] + spec.get(limit, size) > ledger[limit]:
+                return limit + " insufficient for next draft"
         if allow_agent is not True:
             return "agent requires --allow-agent for this invocation"
     return ""

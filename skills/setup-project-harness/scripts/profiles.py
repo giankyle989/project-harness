@@ -175,8 +175,10 @@ def node_types(path, size):
                 break
 
 
-def signals(root):
-    for path, depth, size in markers(root):
+def signals(root, entries=None):
+    if entries is None:
+        entries = markers(root)
+    for path, depth, size in entries:
         name = path.name
         parent = path.parent.name.lower()
         place = "nested " if depth else ""
@@ -197,10 +199,10 @@ def signals(root):
             yield "docs", "documentation pages"
 
 
-def discover(root, config):
+def discover(root, config, entries=None):
     """Select up to six known specialists. Explicit profiles override detection."""
     evidence = {}
-    for key, marker in signals(root):
+    for key, marker in signals(root, entries):
         evidence.setdefault(key, set()).add(marker)
     for label in config.get("stack", []):
         key = ALIASES.get(label.lower(), label.lower())

@@ -8,7 +8,7 @@ import os
 import re
 import stat
 
-from . import budget, evaluation, resources, runtime
+from . import budget, evaluation, meter, resources, runtime
 from .state import StateError, _event, _expire, _job, _link, _run
 
 MAX_BYTES = 256 * 1024
@@ -50,8 +50,8 @@ def _owner(state, run, *, skip_busy=False):
 
 
 def _validate(spec):
-    if not isinstance(spec, dict) or spec.keys() - {"id", "goal", "jobs", "limits"}:
-        raise StateError("expected only id, goal, jobs and optional limits")
+    if not isinstance(spec, dict) or spec.keys() - {"id", "goal", "jobs", "limits", "rates"}:
+        raise StateError("expected only id, goal, jobs and optional limits or rates")
     if not isinstance(spec.get("goal"), str) or not spec["goal"].strip():
         raise StateError("missing goal")
     if not isinstance(spec.get("jobs"), list) or not 1 <= len(spec["jobs"]) <= 128:
@@ -71,6 +71,7 @@ def _validate(spec):
                     any(not isinstance(v, str) or not v.strip() or len(v) > 1024 for v in values)):
                 raise StateError(f"invalid {key}")
         runtime.validate_job(job)
+    meter.validate_rates(spec)
     if len(json.dumps(spec, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()) > MAX_BYTES:
         raise StateError("objective exceeds 256 KiB")
 
@@ -164,13 +165,17 @@ def _dispatch(state, record, spec, token, attempt, results, timeout, allow_agent
     job = spec["id"]
     if not _can_dispatch(state, run, job, token, attempt):
         return None
+    measurement = None
     try:
         inputs = {key: results[key]["text"] for key in spec.get("deps", [])}
         text = runtime.execute(state.root, spec, inputs, timeout=timeout,
                                allow_agent=allow_agent and spec["kind"] == "draft")
-        return evaluation.evaluate(record["approval"], spec, token, attempt, record["verified"], text)
+        measurement = meter.observe(record["objective"], spec, text)
+        result = evaluation.evaluate(record["approval"], spec, token, attempt, record["verified"], text)
+        result["_usage"] = measurement
+        return result
     except evaluation.Rejected as exc:
-        state.finish(run, job, token, "failed", {"error": str(exc)})
+        state.finish(run, job, token, "failed", {"error": str(exc)}, usage=measurement)
     except TimeoutError:
         state.hold(run, job, token)
     except (KeyError, TypeError, ValueError, RuntimeError, OSError) as exc:
@@ -194,10 +199,13 @@ def _complete(state, run, batch, workers):
             continue
         job = spec["id"]
         manifest = result["manifest"]
+        measurement = result.pop("_usage")
         if job in latest["stale"] or any(latest["verified"].get(k) != v for k, v in manifest["deps"].items()):
-            state.finish(run, job, token, "blocked", {"error": "inputs changed during execution"})
+            state.finish(run, job, token, "blocked", {"error": "inputs changed during execution"},
+                         usage=measurement)
         else:
-            state.finish(run, job, token, "succeeded", result, evaluation=evaluation.digest(manifest))
+            state.finish(run, job, token, "succeeded", result, evaluation=evaluation.digest(manifest),
+                         usage=measurement)
 
 
 def step(state, run, *, allow_agent=False, concurrency=1):
@@ -205,17 +213,18 @@ def step(state, run, *, allow_agent=False, concurrency=1):
                  guard=_owner(state, run, skip_busy=True))
 
 
-def _step(state, run, *, allow_agent, concurrency, guard):
+def _step(state, run, *, allow_agent, concurrency, guard, require_idle=False):
     budget.bound(concurrency, "concurrency")
     record, ready = _snapshot(state, run)
     caps = budget.limits(record["objective"])
     if type(allow_agent) is not bool or (allow_agent and not caps["max_agent_calls"]):
         raise StateError("--allow-agent requires a positive max_agent_calls")
-    if not ready:
+    if not ready or (require_idle and any(j["status"] == "claimed" for j in record["jobs"])):
         return 0
     ledger = budget.usage(caps, record["jobs"])
     if all(budget.denied(ledger, j, allow_agent) for j in ready):
-        state.record(run, "budget_blocked", {"reason": budget.denied(ledger, ready[0], allow_agent)})
+        if not require_idle:
+            state.record(run, "budget_blocked", {"reason": budget.denied(ledger, ready[0], allow_agent)})
         return 0
     requested = min(concurrency, caps["concurrency"])
     width, reason = resources.capacity(state.root, requested, caps)

@@ -46,10 +46,44 @@ python .harness/harness.py autonomy analyze brief-review
 
 - Use 1–128 jobs and a document up to 256 KiB. IDs start with a letter or digit and use up to 64 ASCII letters, digits, underscores or hyphens. Use a fresh ID for changed objectives or inputs.
 - Jobs support `deps`, `resources`, `requires` and `forbids` as lists of strings. Acceptance uses exact, case-sensitive text. A job must return nonempty UTF-8 text within 64 KiB.
-- `check` verifies the harness and record structure. `context` reads the named task with a 400-word budget. `report` assembles direct dependency outputs. These adapters run no commands supplied by the objective. Verify your application's native checks independently.
+- `check` verifies the harness and record structure. `context` reads the named task with a default 400-word budget. `report` assembles direct dependency outputs. These adapters run no commands supplied by the objective. Verify your application's native checks independently.
 - Review source changes before running the harness in a checkout. Verification covers the Git revision, harness code and relevant inputs, not every uncommitted application file. Use only trusted installations. The local database and manifests assume a trusted local owner.
 - Optional limits include `min_ram_mib`, `min_disk_mib`, `min_vram_mib` and `max_cpu_percent`. Explicit thresholds require a measurement. The worker backs off under pressure and exits if the issue persists. Probe availability depends on the host. Concurrency is capped at eight. Limits apply per objective. Separate checkouts do not coordinate shared hardware or paid quotas.
-- Optional `draft` jobs require an explicit model and prompt, a positive `max_agent_calls`, `--allow-agent` on that invocation and a private `PROJECT_HARNESS_API_KEY` environment variable. Only use them with separate approval to transmit the prompt and dependency text and incur API charges. Never commit the key. The child sends one HTTPS request to the OpenAI Responses API with tools disabled, `store: false` and a 1,024-output-token cap. No automatic retry. The call budget counts reservations even if a key is missing. Dollar cost and total tokens are unknown. Leave drafts disabled when those must be guaranteed.
+- A `context` job accepts a task ID, optional `role` such as `ph_reviewer` and `budget` of 100–1,000 words. A `gate` job verifies the named task's [review stages](quality.md#require-evidence-before-handoff). A draft receives the full output of **every** direct dependency. Limit those inputs deliberately.
+
+## Optional API drafts
+
+The offline worker and the native assistant integrations require no API key. Use a draft only with separate approval to send the exact prompt and dependency outputs to the selected provider and incur charges. Keep keys in private environment variables.
+
+| Job `provider` | Environment variable | API |
+| --- | --- | --- |
+| `openai` (default for existing jobs) | `PROJECT_HARNESS_API_KEY` | [OpenAI Responses](https://developers.openai.com/api/reference/resources/responses/methods/create) with storage disabled |
+| `anthropic` | `PROJECT_HARNESS_ANTHROPIC_API_KEY` | [Anthropic Messages](https://platform.claude.com/docs/en/api/http/messages/create) |
+
+A draft requires a model, prompt, positive `limits.max_agent_calls` and `--allow-agent` on the current worker or step invocation. The child receives only the selected harness credential. Each attempt makes at most one HTTPS request to a fixed host, with no tools, provider fallback or automatic retry. Unsupported blocks, incomplete replies and interrupted requests require review. Check the provider's own data policies before sending anything.
+
+The following example uses a placeholder model and **invented prices** to illustrate the format. Replace the model in both places and supply your own applicable rates or omit `rates`. No credentials belong in this file.
+
+```json
+{
+  "id": "draft-note",
+  "goal": "Prepare an optional text draft for local review.",
+  "limits": {"max_agent_calls": 1, "max_context_bytes": 4096, "max_output_tokens": 300},
+  "rates": {
+    "anthropic/example-model": {"input": 2, "output": 5, "cache_read": 1, "cache_write": 3}
+  },
+  "jobs": [
+    {"id": "note", "kind": "draft", "provider": "anthropic", "model": "example-model",
+     "prompt": "Explain why a reviewer checks an unchanged control.",
+     "max_context_bytes": 4096, "max_output_tokens": 300}
+  ]
+}
+```
+
+- The per-job ceilings default to 65,536 UTF-8 bytes of prompt, separator and dependency text and 1,024 output tokens. Lower them to match the task. Oversized input is refused before transmission. Request metadata and fixed instructions are outside the byte count.
+- The same fields under `limits` cap the sum of **reserved** job ceilings across attempts. Choose explicit job ceilings to fit the shared budget. A missing credential, cancellation or uncertain exit still consumes its reservation. Limits apply per objective.
+- Rates use USD per million tokens for the exact `provider/model`. Input excludes separately counted cache reads and writes. [OpenAI cache details](https://developers.openai.com/api/docs/guides/prompt-caching) and Anthropic usage are normalized before applying rates. Unknown counts, missing applicable prices or incomplete attempts leave the estimate unknown. Unpriced extra fees, discounts and tier changes can affect the bill.
+- Run `autonomy analyze RUN` to compare observed replies, bytes, tokens and estimated cost. Record actual billed amounts separately with [usage](quality.md#compare-time-rework-and-cost). The harness cannot enforce a dollar limit. Leave drafts disabled when you need guaranteed zero API spend.
 
 ## Recover a run
 

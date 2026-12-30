@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import math
 import os
 from pathlib import Path
 import re
@@ -40,9 +39,9 @@ def key(value):
     return value
 
 
-def inside(relative):
+def inside(relative, root=ROOT):
     """Reject ambiguous paths and links, including redirected parent directories."""
-    path = ROOT
+    path = root
     for part in relative.split("/"):
         require(part not in ("", ".", "..") and "\\" not in part and ":" not in part
                 and part.lower() != ".git", f"Unsafe path {relative}")
@@ -122,9 +121,7 @@ def recommend(roles, brief, focus):
     return best
 
 
-def assignments(args, brief):
-    clients, roles = profiles(read_config("manifest"))
-    choice = recommend(roles, brief, args.focus)
+def assignments(args, clients, choice):
     if args.risk == "trivial":
         return "- Lead self-review for trivial work."
     lines = []
@@ -143,15 +140,37 @@ def assignments(args, brief):
 
 
 def plan(args):
+    import gates
+
+    stages = gates.summary(args.task)
     brief = " ".join(args.brief.split())
     require(brief, "Supply a nonempty brief.")
+    manifest = read_config("manifest")
+    clients, roles = profiles(manifest)
+    choice = recommend(roles, brief, args.focus)
+    lines = assignments(args, clients, choice)
+    if stages:
+        lines += "\n" + stages
+    contract = {"proof": "Describe the observable success and exclusions.",
+                "failure": "Reproduce the issue or identify an adverse case.",
+                "control": "Identify behavior that must stay unchanged."}
+    if choice and choice["id"].startswith("ph_local_") and args.risk != "trivial":
+        rules = manifest.get("specialties", [])
+        require(isinstance(rules, list), "Invalid specialty list")
+        matches = [r for r in rules if isinstance(r, dict) and r.get("name") == choice["id"].removeprefix("ph_local_")]
+        require(len(matches) == 1, "Missing or duplicate specialty definition")
+        for field in contract:
+            value = matches[0].get(field)
+            require(isinstance(value, str) and value.strip() and value.isprintable() and len(value) <= 256,
+                    "Invalid specialty text")
+            contract[field] = value
     record = f"""# Task {args.task}
 
 ## Specification
 - Scope | {brief}
-- Acceptance | Describe the observable success and exclusions.
-- Failure | Reproduce the issue or identify an adverse case.
-- Control | Identify behavior that must stay unchanged.
+- Acceptance | {contract['proof']}
+- Failure | {contract['failure']}
+- Control | {contract['control']}
 
 ## Plan
 - Starting revision | {revision()}
@@ -162,7 +181,7 @@ def plan(args):
 - Dependencies | Resolve inputs and ownership before dispatch. Review after integration.
 - Expected result | Meet acceptance and preserve the control.
 - Stop | Pause on conflicts, missing inputs or unsafe side effects.
-{assignments(args, brief)}
+{lines}
 
 ## Evidence
 Record checks, results, failures, review and unresolved risks here.
@@ -182,8 +201,8 @@ Draft. Complete the specification and assignments before work begins.
         print(record, end="")
 
 
-def task_record(task):
-    text = inside(f".harness/tasks/{key(task)}.md").read_text(encoding="utf-8-sig")
+def task_record(task, root=ROOT):
+    text = inside(f".harness/tasks/{key(task)}.md", root).read_text(encoding="utf-8-sig")
     require(text.split("\n", 1)[0] == f"# Task {task}", f"Expected # Task {task}")
     parts = re.split(r"^## (.+)$", text, flags=re.M)
     for heading in SECTIONS:
@@ -215,11 +234,23 @@ def context(args):
         require(len(chosen) == 1, "Expected exactly one assignment for this role in Plan.")
         lines = filtered
     start = lines.index("## Handoff")
-    lines = [lines[0], *chosen, *lines[start:], *lines[1:start]]
+    # Put the task contract before lengthy handoff history in a role-specific brief.
+    if chosen and lines.index("## Specification") < lines.index("## Plan") < start:
+        end = lines.index("## Plan")
+        lines = [lines[0], *chosen, *lines[1:end], *lines[start:], *lines[end:start]]
+    else:
+        lines = [lines[0], *chosen, *lines[start:], *lines[1:start]]
     text = "\n".join(lines)
-    words = list(re.finditer(r"\S+", text))
-    if len(words) > args.budget:
-        text = text[:words[args.budget - 1].start()] + "[truncated]"
+    # Bound even minified data or an unbroken log line without scanning every word.
+    for n, word in enumerate(re.finditer(r"\S+", text), 1):
+        if n == args.budget:
+            boundary = word.start()
+        if n > args.budget:
+            text = text[:boundary] + "[truncated]"
+            break
+    raw = text.encode()
+    if len(raw) > 32768:
+        text = raw[:32756].decode("utf-8", "ignore").rstrip() + "[truncated]"
     print(text)
 
 
@@ -242,7 +273,9 @@ def tasks():
     return names
 
 
-def check():
+def check(task=None):
+    import gates
+
     manifest = read_config("manifest")
     files = manifest.get("files")
     require(isinstance(manifest.get("version"), str) and manifest["version"]
@@ -268,9 +301,12 @@ def check():
     for field in ("stack", "checks"):
         require(isinstance(config.get(field), list) and all(isinstance(x, str) for x in config[field]),
                 f"Expected a list of strings for project.json {field}")
+    gates.validate()
     records = tasks()
     for name in records:
         task_record(name)
+    if task:
+        print(f"PASS gates {task} {gates.verify(task)}")
     print(f"PASS harness integrity ({len(files)} files) and task structure ({len(records)} records). "
           "Project checks were not executed.")
 
@@ -303,37 +339,21 @@ def worktree(args):
         print(f"PASS {ROOT} on {branch} at {git('rev-parse', 'HEAD')}")
 
 
-def timing(args):
-    path = inside(".harness/local/usage.jsonl")
-    if args.action == "usage":
-        task_record(args.task)
-        require(math.isfinite(args.seconds) and args.seconds > 0, "Use a positive, finite duration.")
-        path.parent.mkdir(exist_ok=True)
-        with path.open("a", encoding="utf-8") as stream:
-            print(json.dumps({"task": args.task, "seconds": args.seconds}), file=stream)
-        print("Recorded measured time locally.")
-        return
-    totals = {}
-    if path.exists():
-        for line in path.read_text(encoding="utf-8").splitlines():
-            entry = json.loads(line)
-            task = key(entry["task"])
-            totals[task] = totals.get(task, 0) + float(entry["seconds"])
-    print("Task | Measured seconds")
-    for task, seconds in sorted(totals.items()):
-        print(f"{task} | {seconds:g}")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="action", required=True)
     for name, help_text in (
         ("status", "Show revision, task IDs and suggested project checks."),
-        ("check", "Verify installed files and task structure."),
         ("doctor", "Report interpreter and optional Git availability."),
-        ("dashboard", "Summarize locally recorded time."),
     ):
         commands.add_parser(name, help=help_text)
+    import gates
+    gates.register(commands)
+    checker = commands.add_parser("check", help="Verify installation and records. Add --task to require all gates.")
+    checker.add_argument("--task", type=key)
+    dashboard = commands.add_parser("dashboard", help="Compare local task and worker measurements.")
+    dashboard.add_argument("--project", action="append", type=Path, default=[], help="Additional project root")
+    dashboard.add_argument("--json", action="store_true")
     planner = commands.add_parser("plan", help="Preview a task record or save once.")
     planner.add_argument("task", type=key)
     planner.add_argument("--brief", required=True)
@@ -350,6 +370,10 @@ def main():
     usage = commands.add_parser("usage", help="Record an increment of measured time.")
     usage.add_argument("task", type=key)
     usage.add_argument("--seconds", required=True, type=float)
+    usage.add_argument("--usd", type=float, help="Actual measured USD for this increment")
+    usage.add_argument("--tokens", type=int)
+    usage.add_argument("--context-bytes", type=int)
+    usage.add_argument("--rework", action="store_true", help="Mark this increment as rework")
     auto = commands.add_parser("autonomy", help="Run a bounded local objective.", allow_abbrev=False)
     auto.add_argument("operation", choices=("start", "step", "status", "pause", "resume", "stop", "events",
                                             "worker", "bundle", "analyze", "reconcile", "build-manifest", "build-verify"))
@@ -368,7 +392,9 @@ def main():
         from autonomy import cli
         return cli.run(ROOT, args)
     if args.action == "check":
-        check()
+        check(args.task)
+    elif args.action == "gate":
+        gates.run(args)
     elif args.action == "status":
         print("Revision:", revision())
         print("Tasks:", ", ".join(tasks()) or "none")
@@ -390,7 +416,8 @@ def main():
     elif args.action == "worktree":
         worktree(args)
     else:
-        timing(args)
+        import metrics
+        metrics.run(args)
 
 
 if __name__ == "__main__":

@@ -1,41 +1,40 @@
 # Project Harness
 
-**Give your AI coding assistant a project-specific team and a way to check its work.**
+**Give your AI coding assistant project-specific agents, short task briefs and a way to verify its work.**
 
-Project Harness looks at your project, creates specialist agents and skills, and gives you a short plan for each change. Use it to start a new project or improve an existing one without replacing your team’s instructions.
+Use Project Harness to start a new project or improve an existing one. It works with **Codex** and **Claude Code** and can generate Markdown for other assistants. Setup and the offline worker need Python 3.11+ and no API key.
 
-Works with **Codex** and **Claude Code**. Other assistants can use the same workflow as Markdown. Setup runs locally with Python 3.11+ and needs no API key.
+## What does it do?
 
-## What does that look like?
+Imagine you run a booking app. Two customers sometimes get the last seat.
 
-Imagine your app has a React interface and a Python service. You ask to fix a dialog that loses keyboard focus.
+1. Setup finds your React interface and Python service. It also finds a reservation rule in your architecture notes and tests. It shows you both references.
+2. You approve the proposed reservation specialist. The next plan for a booking race gives that specialist the work and keeps a separate reviewer.
+3. The plan suggests two checks. Race two bookings for one seat, then confirm that two bookings for available seats still work.
+4. With review gates enabled, changing the reviewed code invalidates the old approval. The next session can see what needs checking again.
 
-1. Setup finds both stacks and creates a React specialist and a Python specialist.
-2. The plan picks the React specialist and keeps a separate reviewer. The Python specialist stays out of this task.
-3. The React skill gives you a concrete test. Interrupt an update, check where focus lands, then repeat a successful interaction using only the keyboard.
-4. Record what passed and what still needs work. The next session can read that short handoff.
-
-**An agent describes who should handle a task. A skill describes how to do it and what to verify.** The plan recommends people and checks. You control execution and approval.
+An **agent** describes who should handle the work. A **skill** describes how to do it and what evidence to collect. Plans recommend assignments. Your assistant and team control execution, permissions and approval.
 
 ## What you get
 
-| Feature | How it helps |
+| Feature | Benefit |
 | --- | --- |
-| Project instructions | Keep existing rules and add a short section that points to the right workflow. |
-| Four core roles and up to six specialists | Route work to a scout, builder, verifier or reviewer. Match the builder to the project without adding a team to every task. |
-| Short task briefs | Resume work from the current assignment, decisions and evidence instead of rereading a long chat. |
-| Local checks and review bundles | Catch edited setup files and stale results. Keep the evidence you need for review. |
-| Optional worktrees and automation | Isolate changes, cap parallel jobs and avoid repeating completed work. |
+| Project instructions and specialist skills | Keep existing rules. Choose from 16 technology profiles and review suggestions grounded in project files. |
+| Short task briefs | Give each person the relevant assignment, acceptance criteria and handoff. Keep long logs out of chat. |
+| Optional review gates | Require evidence in order and catch changes to the task, policy, source or proof before handoff. |
+| Local dashboard | Compare time, rework, context size, tokens and spend across projects. Missing measurements stay visible. |
+| Worktrees and an offline worker | Isolate edits, run independent jobs together and reuse verified results. |
+| Optional API drafts | Choose OpenAI or Anthropic per job and limit calls, input bytes and output tokens. |
 
 ## Get started
 
 ### Ask your assistant
 
-Paste this once in Codex or Claude Code. Replace “both” with “Codex” or “Claude Code” if you only use one.
+Paste this in Codex or Claude Code. Replace “both” with your preferred assistant if you only use one.
 
-> Clone https://github.com/giankyle989/project-harness into a separate folder. Review the installer, install the setup skill for both assistants, then preview setup for my project. Preserve local instructions and show me the proposed specialists before applying.
+> Clone https://github.com/giankyle989/project-harness into a separate folder. Review the installer and install the setup skill for both assistants. Preview setup for my project. Preserve existing instructions and show me the proposed specialists and their evidence before applying.
 
-In a new session inside your project, use one of these prompts.
+In a fresh session in your project, use the prompt for your assistant.
 
 **Codex**
 
@@ -49,7 +48,7 @@ $setup-project-harness Set up this project and run the offline pilot.
 /setup-project-harness Set up this project and run the offline pilot.
 ```
 
-For a **new project**, tell the assistant your intended stack. For example, “Start a React app with a Python backend. Set up roles for both.” You can generate the workflow before the app exists.
+For an empty project, describe the stack you intend to use. For example, “Start a React app with a Python backend. Set up roles for both.”
 
 ### Or use the terminal
 
@@ -59,7 +58,7 @@ cd project-harness
 python install.py --client both
 ```
 
-This installs the setup skill for your user. You can skip the global install and set up an individual project directly. Replace `../my-app` with your project folder.
+The user-level install is optional. To set up one project directly, replace `../my-app` with its folder. The first command previews files and suggestions. Add `--apply` after reviewing them.
 
 ```sh
 python skills/setup-project-harness/scripts/setup.py ../my-app --client both
@@ -70,15 +69,13 @@ python .harness/harness.py status
 python .harness/harness.py plan focus-fix --brief "Keep keyboard focus in the React dialog"
 ```
 
-The first setup command previews the changes. The second applies them. The plan prints to the terminal. Add `--save` to create a task record. Use `python3` or `py -3` if needed.
+Add `--save` to create a task record. Use `python3` or `py -3` if needed. Setup stops on conflicting edits. It never runs project scripts, installs hooks or starts paid work.
 
-## Make it yours
+## Tailor it to your project
 
-- **Choose a client.** Use `--client codex`, `claude` or `both`. The project setup script also accepts `portable` for assistants that read Markdown.
-- **Choose a stack.** Setup detects [16 built-in profiles](docs/profiles.md). Use `--profiles react,python` for a new folder or `--profiles auto` to return to discovery.
-- **Teach it a business rule.** Supply a [short specialty definition](skills/setup-project-harness/references/specialties.md) to generate a project-specific agent and skill. For example, teach a booking reviewer how to check that the last seat cannot be sold twice.
-- **Keep control.** Setup preserves rules outside its marked section and stops on modified managed files. Review the preview, especially retired roles. Setup never runs your project scripts, changes permissions, or starts paid work.
+- [Choose clients and specialists](docs/profiles.md). Use `--client codex`, `claude`, `both` or project-only `portable`. Use `--profiles react,python` for a new folder. Setup adds four core roles and up to six specialists.
+- [Review a project rule](docs/quality.md#discover-a-rule). Add `--adopt reservation` when setup suggests it, or supply a [custom specialty](skills/setup-project-harness/references/specialties.md).
+- [Set up review gates](docs/quality.md#require-evidence-before-handoff). Plain `check` verifies the harness and task structure. Use `check --task TASK` to require current review evidence. Run your real tests separately.
+- [Measure work](docs/quality.md#compare-time-rework-and-cost) with `dashboard`. Start with the [offline pilot](skills/setup-project-harness/assets/template/.harness/workflow.md#try-an-offline-run) before considering [provider settings and budgets](docs/automation.md).
 
-A harness check verifies the installation and task records. Your project’s tests and human review still decide whether a change is ready.
-
-[Client setup, profiles and updates](docs/profiles.md) · [Planning and handoffs](skills/setup-project-harness/assets/template/.harness/workflow.md) · [Offline pilot and automation](docs/automation.md)
+**Upgrading?** [Update the setup skill and preview each project](docs/profiles.md#updates-and-privacy). Existing projects keep their installed version until you apply an update.

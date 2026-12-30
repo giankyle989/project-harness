@@ -21,6 +21,8 @@ class Workflow(unittest.TestCase):
         self.root = Path(temp.name).resolve() / "project with spaces"
         folder = self.root / ".harness"
         folder.mkdir(parents=True)
+        for name in ("gates.py", "metrics.py"):
+            shutil.copyfile(TEMPLATE / ".harness" / name, folder / name)
         script = (TEMPLATE / CLI).read_bytes().replace(b"\r\n", b"\n")
         (self.root / CLI).write_bytes(script.replace(b"\n", b"\r\n"))
         block = b"<!-- project-harness:begin -->\nRules\n<!-- project-harness:end -->"

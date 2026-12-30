@@ -57,6 +57,6 @@ From the installed project, preview `python .harness/harness.py plan cache --bri
 3. Apply only after checking the paths. The installer retires unchanged specialist files when their signals disappear. Edited managed files block the update. Keep personal rules outside the marked section and local tasks separate from the onboarding example. Review the diff and rerun `check` and your native tests.
 4. Keep `.harness/local/` private. It holds worker inputs, generated text and local timing data. Check what Git will track before sharing configuration or tasks. Use a new objective ID after relevant input changes.
 
-The [offline worker](automation.md) is shared across clients. Its optional paid draft adapter uses the OpenAI Responses API. Claude Code integration uses native project files and requires no OpenAI account. The worker does not call Anthropic or run an assistant CLI.
+The [offline worker](automation.md) is shared across clients. Optional API drafts support OpenAI and Anthropic. Native client setup works independently of those APIs. [Discovery](quality.md#discover-a-rule) can suggest project rules from matching documents and tests. Review them and use `--adopt NAME` to add one.
 
 To test the distribution from its repository root, run `python -B -m unittest discover -s tests`. Git and the ability to create temporary file links are required for full coverage. The tests use disposable projects and simulated API responses.

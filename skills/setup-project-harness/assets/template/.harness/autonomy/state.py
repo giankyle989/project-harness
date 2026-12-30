@@ -267,7 +267,7 @@ class State:
             _event(db, run, job, "uncertain", now,
                    {"token": token, "attempt": _job(db, run, job)["attempts"], "reason": "adapter interrupted"})
 
-    def finish(self, run, job, token, status, result, *, evaluation=None):
+    def finish(self, run, job, token, status, result, *, evaluation=None, usage=None):
         if status not in ("succeeded", "failed", "blocked"):
             raise StateError("invalid finish status")
         with self._live(run, job, token) as (db, now):
@@ -279,6 +279,8 @@ class State:
                             retryable=result.get("retryable") is True)
             if evaluation is not None:
                 data["evaluation"] = evaluation
+            if usage is not None:
+                _event(db, run, job, "measurement", now, usage)
             _event(db, run, job, status, now, data)
 
     def reconcile(self, run, job, token, status, evidence):

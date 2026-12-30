@@ -13,3 +13,5 @@ Read the request, acceptance criteria and current handoff. Identify the exact re
 - For user-facing changes, inspect the delivered view or artifact. Identify what still needs a person or a live environment.
 
 For each criterion report the check, expected result, observation and evidence location. Distinguish passed, failed and unverified. Retain the original failure when recording a fix. Repeat affected checks and the unchanged control on the revised output. Give the lead the remaining risk and smallest next step for each gap.
+
+If `.harness/gates.json` exists, run `python .harness/harness.py gate status TASK`. Check the declared source scope and ask the assigned reviewer to verify and record real results. Require `python .harness/harness.py check --task TASK` after the final edits. A pending stage remains a handoff gap. Never approve on someone else's behalf.
